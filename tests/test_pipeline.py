@@ -2,6 +2,7 @@ from datetime import date
 from decimal import Decimal
 from io import BytesIO
 import json
+import re
 from pathlib import Path
 from shutil import copy2, copytree
 from tempfile import TemporaryDirectory
@@ -119,7 +120,15 @@ class PipelineAcceptanceTest(unittest.TestCase):
         markdown = self.report.read_text(encoding="utf-8")
         self.assertIn("| 2025-05 | 2.75 | +0 | 1.3700 | -1.44 | — | — | — |", markdown)
         self.assertIn("| 2025-04 | 2.75 | -25 | 1.3900 | -3.47 | 153.2 | +2.00 | 2025-05-15 |", markdown)
-        self.assertIn("<th scope=\"col\">CPI source release</th>", self.html.read_text(encoding="utf-8"))
+        html = self.html.read_text(encoding="utf-8")
+        self.assertIn("<th scope=\"col\">CPI source release</th>", html)
+        chart = json.loads(re.search(r'id="chart-data">([^<]+)</script>', html).group(1))
+        self.assertEqual(chart["months"][-2:], ["2025-04", "2025-05"])
+        cpi, rates, fx = chart["series"]
+        self.assertAlmostEqual(cpi[-2], 100 * (153.25 / 150.25 - 1))
+        self.assertIsNone(cpi[-1])
+        self.assertEqual(rates[-2:], [2.75, 2.75])
+        self.assertEqual(fx[-2:], [1.39, 1.37])
 
         cpi_file = self.fixtures / "V41690973.json"
         payload = json.loads(cpi_file.read_text(encoding="utf-8"))
