@@ -111,6 +111,8 @@ To publish the live report, set the repository’s Pages source to **GitHub Acti
 
 ## Backup and recovery
 
+Run [Recovery drill](.github/workflows/recovery-drill.yml) from the Actions tab to restore the latest release checkpoint in an isolated runner directory. The run verifies the checkpoint against its revision tag, reconciles with the official sources, checks retained observations and revisions, and attaches the rebuilt reports. Its summary shows counts by series. The drill uses read-only repository access and leaves the live site and stored checkpoints intact.
+
 The first successful refresh creates a GitHub prerelease checkpoint containing `economics.duckdb`. Subsequent checkpoints are created when the revision log changes. Each tag identifies the revision history in its database, so unchanged runs reuse the existing checkpoint. These are recovery assets and do not have the Actions artifact expiration window.
 
 The workflow first restores the most recent available Actions artifact. When none remains, it downloads the latest published recovery checkpoint and reconciles the full source history before publishing again. If both stores are empty, it initializes from the source data. A failed download aborts the run so it cannot silently replace a database with an empty one.

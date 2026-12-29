@@ -250,12 +250,16 @@ def report_rows(db, as_of):
     return latest, months
 
 
-def revision_backup_tag(db):
-    revisions = db.execute("""
+def revision_history(db):
+    return db.execute("""
         SELECT id, series_id, observed_on, previous_value, revised_value,
                epoch_us(detected_at)
         FROM revisions ORDER BY id
     """).fetchall()
+
+
+def revision_backup_tag(db):
+    revisions = revision_history(db)
     encoded = json.dumps(revisions, default=str, separators=(",", ":")).encode("utf-8")
     return "data-backup-v1-" + sha256(encoded).hexdigest()[:24]
 
