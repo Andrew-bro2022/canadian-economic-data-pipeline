@@ -1,4 +1,4 @@
-"""Load Bank of Canada observations and publish a reproducible trend report."""
+"""Load Canadian rate, exchange rate and inflation data and publish a trend report."""
 
 import argparse
 from datetime import date, datetime, timedelta, timezone
@@ -14,9 +14,11 @@ from urllib.request import Request, urlopen
 
 import duckdb
 
+from report import render_reports
 
 ROOT = Path(__file__).resolve().parent
 SERIES = {"V39079": "Policy rate (%)", "FXUSDCAD": "USD/CAD (CAD per USD)"}
+CPI_SERIES = "V41690973"
 HISTORY_START = date(2017, 1, 1)
 LOOKBACK_DAYS = 45
 MAX_AGE_DAYS = 7
@@ -102,6 +104,83 @@ def stage_observations(db, as_of, fixtures, reconcile):
         )
 
 
+def month_number(day):
+    return day.year * 12 + day.month
+
+
+def stage_cpi(db, as_of, fixtures):
+    if fixtures:
+        payload = json.loads((fixtures / f"{CPI_SERIES}.json").read_text(encoding="utf-8"))
+    else:
+        periods = month_number(as_of) - month_number(HISTORY_START) + 1
+        request = Request(
+            "https://www150.statcan.gc.ca/t1/wds/rest/getDataFromVectorsAndLatestNPeriods",
+            data=json.dumps([{"vectorId": 41690973, "latestN": periods}]).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": "CanadianEconomicDataPipeline/2.0"},
+        )
+        with urlopen(request, timeout=30) as response:
+            payload = json.load(response)
+    try:
+        result, = payload
+        series = result["object"]
+        if (result["status"], series["vectorId"], series["productId"]) != ("SUCCESS", 41690973, 18100004):
+            raise ValueError
+        points = series["vectorDataPoint"]
+    except (KeyError, ValueError, TypeError) as error:
+        raise QualityError(f"{CPI_SERIES}: unexpected Statistics Canada response") from error
+
+    observations = {}
+    for row in points:
+        try:
+            month = date.fromisoformat(row["refPer"])
+            release = datetime.fromisoformat(row["releaseTime"]).date()
+            if month.day != 1 or month_number(release) <= month_number(month):
+                raise ValueError
+            if month < HISTORY_START or release > as_of:
+                continue
+            value = Decimal(str(row["value"]))
+            if (
+                row["frequencyCode"] != 6 or row["scalarFactorCode"] != 0
+                or not value.is_finite() or not 0 < value < 10**10 or value != round(value, 8)
+            ):
+                raise ValueError
+        except (KeyError, ValueError, TypeError, InvalidOperation) as error:
+            raise QualityError(f"{CPI_SERIES}: invalid reference month, release date or index") from error
+        if month in observations:
+            raise QualityError(f"{CPI_SERIES}: duplicate primary key for {month}")
+        observations[month] = (value, release)
+
+    if not observations or month_number(as_of) - month_number(max(observations)) > 2:
+        raise QualityError(f"{CPI_SERIES}: missing or stale CPI (expected one of the two prior months)")
+    first, latest = min(observations), max(observations)
+    if month_number(latest) - month_number(first) + 1 != len(observations):
+        raise QualityError(f"{CPI_SERIES}: missing reference month in source history")
+    if not fixtures and first != HISTORY_START:
+        raise QualityError(f"{CPI_SERIES}: source history does not reach {HISTORY_START}")
+
+    stored_months = db.execute(
+        "SELECT observed_on FROM observations WHERE series_id = ?", [CPI_SERIES]
+    ).fetchall()
+    if any(month not in observations for (month,) in stored_months):
+        raise QualityError(f"{CPI_SERIES}: previously loaded reference month missing")
+    db.executemany(
+        "INSERT INTO incoming VALUES (?, ?, ?)",
+        [(CPI_SERIES, month, value) for month, (value, _) in observations.items()],
+    )
+    stored_dates = dict(db.execute("SELECT * FROM cpi_release_dates").fetchall())
+    release_changes = [
+        (month, release) for month, (_, release) in observations.items()
+        if stored_dates.get(month) != release
+    ]
+    if release_changes:
+        db.executemany("INSERT OR REPLACE INTO cpi_release_dates VALUES (?, ?)", release_changes)
+    print(
+        f"PASS {CPI_SERIES}: unique months, complete history, valid releases, fresh monthly data "
+        f"(latest {latest:%Y-%m}, released {observations[latest][1]}, {len(observations)} rows checked)"
+    )
+    return bool(release_changes)
+
+
 def merge_observations(db, detected_at):
     db.execute("""
         CREATE TEMP TABLE changes AS
@@ -133,19 +212,8 @@ def merge_observations(db, detected_at):
     return added, revised, checked - added - revised
 
 
-def format_metric(value, format_spec):
-    return "—" if value is None else format(value, format_spec)
-
-
-def trend_report(db, as_of, demo):
-    lines = ["# Canadian Economic Trends", ""]
-    if demo:
-        lines.extend(["*Synthetic demo data for pipeline verification.*", ""])
-    lines.extend([
-        "## Latest daily observations", "",
-        "| Indicator | Observation date | Value |",
-        "| --- | --- | ---: |",
-    ])
+def trend_reports(db, as_of, demo):
+    daily = []
     for series, label in SERIES.items():
         day, value = db.execute(
             """
@@ -155,26 +223,9 @@ def trend_report(db, as_of, demo):
             [series],
         ).fetchone()
         precision = ".2f" if series == "V39079" else ".4f"
-        lines.append(f"| {label} | {day} | {value:{precision}} |")
-    lines.extend([
-        "", "## Closed-month trends", "",
-        "| Month | Policy rate (%) | Monthly move (bp) | USD/CAD | Monthly move (%) |",
-        "| --- | ---: | ---: | ---: | ---: |",
-    ])
-    rows = db.execute((ROOT / "monthly.sql").read_text(encoding="utf-8"), [as_of]).fetchall()
-    for month, rate, rate_move, fx, fx_move in rows:
-        columns = [
-            month.strftime("%Y-%m"), format_metric(rate, ".2f"),
-            format_metric(rate_move, "+.0f"), format_metric(fx, ".4f"),
-            format_metric(fx_move, "+.2f"),
-        ]
-        lines.append("| " + " | ".join(columns) + " |")
-    lines.extend([
-        "", "Each month uses the last available observation for each series.",
-        "Changes compare consecutive calendar months. A higher USD/CAD means more CAD per USD.",
-        "",
-    ])
-    return "\n".join(lines)
+        daily.append((label, str(day), format(value, precision)))
+    months = db.execute((ROOT / "monthly.sql").read_text(encoding="utf-8"), [as_of]).fetchall()
+    return render_reports(daily, months, demo)
 
 
 def write_report(path, content):
@@ -196,13 +247,15 @@ def run(output, as_of, fixtures=None, reconcile=False):
     output.mkdir(parents=True, exist_ok=True)
     db_name = "demo.duckdb" if fixtures else "economics.duckdb"
     report_name = "demo-trends.md" if fixtures else "trends.md"
+    site = output / ("demo-report" if fixtures else "site")
     with duckdb.connect(str(output / db_name)) as db:
         db.execute("BEGIN")
         try:
             db.execute((ROOT / "schema.sql").read_text(encoding="utf-8"))
             stage_observations(db, as_of, fixtures, reconcile)
+            releases_changed = stage_cpi(db, as_of, fixtures)
             added, revised, unchanged = merge_observations(db, datetime.now(timezone.utc))
-            content = trend_report(db, as_of, bool(fixtures))
+            content, html = trend_reports(db, as_of, bool(fixtures))
             saved = db.execute("SELECT content FROM published_report").fetchone()
             if saved != (content,):
                 db.execute("INSERT OR REPLACE INTO published_report VALUES (true, ?)", [content])
@@ -212,9 +265,12 @@ def run(output, as_of, fixtures=None, reconcile=False):
             raise
         # Keep the database connection open through publication to retain the writer lock.
         report_written = write_report(output / report_name, content)
+        site.mkdir(exist_ok=True)
+        html_written = write_report(site / "index.html", html)
     result = {
         "inserted": added, "revised": revised, "unchanged": unchanged,
-        "report_written": report_written, "changed": bool(added or revised or report_written),
+        "report_written": report_written, "html_written": html_written,
+        "changed": bool(added or revised or releases_changed or report_written or html_written),
     }
     print(json.dumps(result))
     return result

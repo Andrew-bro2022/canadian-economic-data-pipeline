@@ -20,3 +20,8 @@ CREATE TABLE IF NOT EXISTS published_report (
     singleton BOOLEAN PRIMARY KEY CHECK (singleton),
     content VARCHAR NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS cpi_release_dates (
+    reference_month DATE PRIMARY KEY,
+    source_release_date DATE NOT NULL
+);

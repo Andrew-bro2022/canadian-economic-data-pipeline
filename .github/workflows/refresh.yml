@@ -1,4 +1,4 @@
-name: Refresh Bank of Canada data
+name: Refresh Canadian economic data
 
 on:
   schedule:
@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   actions: read
+  pages: read
 
 concurrency:
   group: bank-of-canada-refresh
@@ -17,6 +18,8 @@ jobs:
   refresh:
     if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.site.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,5 +67,51 @@ jobs:
           path: |
             output/economics.duckdb
             output/trends.md
+            output/site/index.html
           if-no-files-found: error
           retention-days: 90
+      - name: Read GitHub Pages configuration
+        id: pages
+        if: vars.PUBLISH_REPORT == 'true'
+        uses: actions/configure-pages@v5
+      - name: Check whether the live report differs
+        id: site
+        if: vars.PUBLISH_REPORT == 'true'
+        shell: bash
+        env:
+          PAGES_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          : "${PAGES_URL:?GitHub Pages URL is missing}"
+          previous=$(mktemp)
+          trap 'rm -f "$previous"' EXIT
+          status=$(curl --silent --show-error --location --retry 2 --max-time 20 \
+            --output "$previous" --write-out '%{http_code}' "${PAGES_URL%/}/index.html")
+          case "$status" in
+            200)
+              if ! cmp --silent "$previous" output/site/index.html; then
+                echo 'publish=true' >> "$GITHUB_OUTPUT"
+              fi
+              ;;
+            404) echo 'publish=true' >> "$GITHUB_OUTPUT" ;;
+            *) echo "Unable to compare GitHub Pages report (HTTP $status)" >&2; exit 1 ;;
+          esac
+      - name: Upload the changed Pages report
+        if: steps.site.outputs.publish == 'true'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: output/site
+
+  deploy:
+    needs: refresh
+    if: needs.refresh.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish trend report
+        id: deployment
+        uses: actions/deploy-pages@v4

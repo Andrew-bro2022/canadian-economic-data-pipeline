@@ -1,0 +1,116 @@
+[
+  {
+    "status": "SUCCESS",
+    "object": {
+      "vectorId": 41690973,
+      "productId": 18100004,
+      "vectorDataPoint": [
+        {
+          "refPer": "2024-03-01",
+          "value": "150.00",
+          "releaseTime": "2024-04-15T08:30",
+          "frequencyCode": 6,
+          "scalarFactorCode": 0
+        },
+        {
+          "refPer": "2024-04-01",
+          "value": "150.25",
+          "releaseTime": "2024-05-15T08:30",
+          "frequencyCode": 6,
+          "scalarFactorCode": 0
+        },
+        {
+          "refPer": "2024-05-01",
+          "value": "150.50",
+          "releaseTime": "2024-06-15T08:30",
+          "frequencyCode": 6,
+          "scalarFactorCode": 0
+        },
+        {
+          "refPer": "2024-06-01",
+          "value": "150.75",
+          "releaseTime": "2024-07-15T08:30",
+          "frequencyCode": 6,
+          "scalarFactorCode": 0
+        },
+        {
+          "refPer": "2024-07-01",
+          "value": "151.00",
+          "releaseTime": "2024-08-15T08:30",
+          "frequencyCode": 6,
+          "scalarFactorCode": 0
+        },
+        {
+          "refPer": "2024-08-01",
+          "value": "151.25",
+          "releaseTime": "2024-09-15T08:30",
+          "frequencyCode": 6,
+          "scalarFactorCode": 0
+        },
+        {
+          "refPer": "2024-09-01",
+          "value": "151.50",
+          "releaseTime": "2024-10-15T08:30",
+          "frequencyCode": 6,
+          "scalarFactorCode": 0
+        },
+        {
+          "refPer": "2024-10-01",
+          "value": "151.75",
+          "releaseTime": "2024-11-15T08:30",
+          "frequencyCode": 6,
+          "scalarFactorCode": 0
+        },
+        {
+          "refPer": "2024-11-01",
+          "value": "152.00",
+          "releaseTime": "2024-12-15T08:30",
+          "frequencyCode": 6,
+          "scalarFactorCode": 0
+        },
+        {
+          "refPer": "2024-12-01",
+          "value": "152.25",
+          "releaseTime": "2025-01-15T08:30",
+          "frequencyCode": 6,
+          "scalarFactorCode": 0
+        },
+        {
+          "refPer": "2025-01-01",
+          "value": "152.50",
+          "releaseTime": "2025-02-15T08:30",
+          "frequencyCode": 6,
+          "scalarFactorCode": 0
+        },
+        {
+          "refPer": "2025-02-01",
+          "value": "152.75",
+          "releaseTime": "2025-03-15T08:30",
+          "frequencyCode": 6,
+          "scalarFactorCode": 0
+        },
+        {
+          "refPer": "2025-03-01",
+          "value": "153.00",
+          "releaseTime": "2025-04-15T08:30",
+          "frequencyCode": 6,
+          "scalarFactorCode": 0
+        },
+        {
+          "refPer": "2025-04-01",
+          "value": "153.25",
+          "releaseTime": "2025-05-15T08:30",
+          "frequencyCode": 6,
+          "scalarFactorCode": 0
+        },
+        {
+          "refPer": "2025-05-01",
+          "value": "153.50",
+          "releaseTime": "2025-06-15T08:30",
+          "frequencyCode": 6,
+          "scalarFactorCode": 0
+        }
+      ]
+    }
+  }
+]
