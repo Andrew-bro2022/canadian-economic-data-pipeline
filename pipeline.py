@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 
 import duckdb
 
-from report import render_reports
+from report import render_reports, versioned_monthly_report
 
 ROOT = Path(__file__).resolve().parent
 SERIES = {"V39079": "Policy rate (%)", "FXUSDCAD": "USD/CAD (CAD per USD)"}
@@ -312,6 +312,8 @@ def run(output, as_of, fixtures=None, reconcile=False):
             raise
         # Keep the database connection open through publication to retain the writer lock.
         report_written = write_report(output / report_name, content)
+        if not fixtures:
+            write_report(output / "monthly-report.md", versioned_monthly_report(months))
         site.mkdir(exist_ok=True)
         html_written = write_report(site / "index.html", html)
     result = {

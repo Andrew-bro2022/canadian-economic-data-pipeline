@@ -14,6 +14,19 @@ from urllib.request import Request
 import duckdb
 
 from pipeline import DEMO_DATE, ROOT, QualityError, fetch_json, run
+from report import versioned_monthly_report
+
+
+class MonthlyCommitReportTest(unittest.TestCase):
+    def test_report_changes_only_with_displayed_monthly_data(self):
+        row = (date(2025, 5, 1), Decimal("2.75"), 0, Decimal("1.37"), 0, None, None, None)
+        before = versioned_monthly_report([row])
+        released = (*row[:5], Decimal("153.5"), 2.1, date(2025, 6, 15))
+        published = versioned_monthly_report([released])
+        self.assertNotEqual(before, published)
+        self.assertIn("| 153.5 | +2.10 |", published)
+        self.assertEqual(published, versioned_monthly_report([(*released[:-1], date(2025, 6, 16))]))
+        self.assertNotEqual(published, versioned_monthly_report([(*released[:3], Decimal("1.38"), *released[4:])]))
 
 
 class SourceFetchTest(unittest.TestCase):

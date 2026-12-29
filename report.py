@@ -144,8 +144,8 @@ def trend_charts(rows):
     ) + "</section>"
 
 
-def render_reports(latest, months, demo, validated_at):
-    monthly = [
+def monthly_cells(months):
+    return [
         (
             month.strftime("%Y-%m"), metric(rate, ".2f"), metric(rate_move, "+.0f"),
             metric(fx, ".4f"), metric(fx_move, "+.2f"), metric(cpi, ".1f"),
@@ -153,6 +153,21 @@ def render_reports(latest, months, demo, validated_at):
         )
         for month, rate, rate_move, fx, fx_move, cpi, cpi_yoy, release in months
     ]
+
+
+def versioned_monthly_report(months):
+    headers = MONTHLY_HEADERS[:-1]
+    rows = [row[:-1] for row in monthly_cells(months)]
+    return "\n\n".join([
+        "# Canadian Economic Trends · Monthly Report",
+        markdown_table(headers, rows),
+        "Closed calendar months. Rates and USD/CAD use month-end observations. "
+        "CPI is Canada's all-items index and year-over-year change. Dashes mark unavailable values.",
+    ]) + "\n"
+
+
+def render_reports(latest, months, demo, validated_at):
+    monthly = monthly_cells(months)
     sections = (
         ("Latest validated observations", SOURCE_HEADERS, latest),
         ("Closed-month trends", MONTHLY_HEADERS, monthly),

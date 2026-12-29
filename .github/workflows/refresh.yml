@@ -21,6 +21,7 @@ jobs:
     outputs:
       publish: ${{ steps.site.outputs.publish }}
       backup: ${{ steps.backup.outputs.tag }}
+      monthly: ${{ steps.monthly.outputs.changed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -79,6 +80,21 @@ jobs:
           else
             python run.py
           fi
+      - name: Compare the versioned monthly report
+        id: monthly
+        shell: bash
+        run: |
+          if ! cmp -s output/monthly-report.md reports/monthly.md; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Stage the changed monthly report
+        if: steps.monthly.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: monthly-report-for-commit
+          path: output/monthly-report.md
+          if-no-files-found: error
+          retention-days: 1
       - name: Check if the revision history has a durable backup
         id: backup
         shell: bash
@@ -165,6 +181,43 @@ jobs:
           else
             jq -e 'any(.assets[]; .name == "economics.duckdb" and .state == "uploaded")' <<< "$release" >/dev/null
           fi
+
+  commit-monthly:
+    needs: refresh
+    if: needs.refresh.outputs.monthly == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: monthly-report-for-commit
+          path: candidate
+      - name: Commit the changed monthly data
+        shell: bash
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          mkdir -p reports
+          cp candidate/monthly-report.md reports/monthly.md
+          git add -- reports/monthly.md
+          if git diff --cached --quiet; then
+            echo 'Monthly data is already up to date.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            echo 'The default branch advanced during this refresh. The next run will regenerate the report.' >&2
+            exit 1
+          fi
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            commit --author='Andy Zheng <97316979+Andrew-bro2022@users.noreply.github.com>' \
+            -m 'Update Canadian economic monthly report' \
+            -m "Generated from validated official data by GitHub Actions run $GITHUB_RUN_ID."
+          git push origin "HEAD:refs/heads/$BRANCH"
 
   deploy:
     needs: refresh

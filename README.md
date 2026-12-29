@@ -107,6 +107,8 @@ After running the demo, run the suite with `.venv/bin/python -m unittest discove
 
 GitHub Actions runs the demo and acceptance tests on pushes and pull requests. The refresh workflow runs on weekdays at 22:35 UTC or on manual dispatch from the default branch. Monday runs recheck the full daily history. Successful refreshes save changed DuckDB and report files as 90-day Actions artifacts.
 
+The [versioned monthly report](reports/monthly.md) is committed by GitHub Actions when its table changes after a successful validation. It records closed calendar months, so ordinary intramonth observations and refresh timestamps do not trigger commits. The live report continues to show the latest validated observations.
+
 To publish the live report, set the repository’s Pages source to **GitHub Actions** and set the repository Actions variable `PUBLISH_REPORT` to `true`. The refresh deploys the HTML only after quality checks pass and when it differs from the live page. The database and generated files stay in workflow artifacts, with the HTML report also available through Pages.
 
 ## Backup and recovery
