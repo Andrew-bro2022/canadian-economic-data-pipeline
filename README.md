@@ -2,7 +2,7 @@
 
 Track Canadian inflation, monetary policy and the US dollar exchange rate in one monthly report. The pipeline combines daily Bank of Canada observations with Statistics Canada’s monthly CPI, records revisions in DuckDB, and preserves the last successful report when a quality check fails.
 
-[Sample trend report](examples/demo-trends.md) · [Acceptance tests](tests/test_pipeline.py) · [Scheduled refresh](.github/workflows/refresh.yml)
+[Live data report](https://andrew-bro2022.github.io/canadian-economic-data-pipeline/) · [Sample report](examples/demo-trends.md) · [Acceptance tests](tests/test_pipeline.py) · [Scheduled refresh](.github/workflows/refresh.yml)
 
 ## Run locally
 
@@ -34,37 +34,54 @@ CPI is retrieved from the [Statistics Canada Web Data Service](https://www.statc
 
 ~~~mermaid
 flowchart TB
-    source(["Bank of Canada Valet · Statistics Canada WDS<br/>V39079 · FXUSDCAD · V41690973"])
+    accTitle: Canadian Economic Data Pipeline
+    accDescr: Daily rates and monthly CPI enter a validated DuckDB transaction. Committed data becomes Markdown and HTML reports, with optional GitHub Pages deployment. Failed checks preserve the last successful report.
 
-    subgraph transaction["DuckDB transaction"]
-        extract["Fetch and stage observations<br/>Daily overlap · Monthly CPI history"]
-        validate{"All series pass<br/>quality checks?"}
-        merge["Upsert new and revised observations"]
-        audit[("Revision history<br/>Prior value · New value · Detected at")]
-        monthly["Compute monthly indicators<br/>Policy rate · USD/CAD · CPI year-over-year"]
-        commit["Commit observations, revisions<br/>and report text"]
-
-        extract --> validate
-        validate -->|Pass| merge
-        merge -->|Revised values| audit
-        merge --> monthly --> commit
-        audit --> commit
+    subgraph sources["Official data sources"]
+        boc("Bank of Canada · Valet<br/>Daily policy rate and USD/CAD")
+        statcan("Statistics Canada · WDS<br/>Monthly all-items CPI")
     end
 
-    source --> extract
-    validate -->|Fail| rollback["Roll back transaction<br/>Keep the last successful report"]
-    commit -->|After commit| export["Compare report content<br/>Replace file only if different"]
-    export --> report(["Markdown and HTML trend reports"])
+    subgraph warehouse["Validated load and modeling · DuckDB transaction"]
+        stage("Stage source observations<br/>Daily overlap · full CPI history")
+        quality{"All series pass<br/>quality checks?"}
+        merge[("Merge new and revised values<br/>Current observations · revision history")]
+        model("Build the monthly report in SQL<br/>CPI year-over-year · policy rate and USD/CAD")
+        commit(["Commit data and report text"])
 
-    classDef endpoint fill:#E0F2FE,stroke:#0369A1,color:#0C2940
-    classDef decision fill:#FEF3C7,stroke:#A16207,color:#422006
-    classDef state fill:#ECFDF5,stroke:#047857,color:#064E3B
-    classDef failure fill:#FEE2E2,stroke:#B91C1C,color:#450A0A
-    class source,report endpoint
-    class validate decision
-    class audit,commit state
+        stage --> quality
+        quality -->|Pass| merge --> model --> commit
+    end
+
+    subgraph publish["Report delivery"]
+        export("Export changed report files<br/>Markdown · standalone HTML")
+        snapshot("GitHub Actions<br/>Store changed snapshot")
+        pages("GitHub Pages · when enabled<br/>Deploy changed HTML")
+
+        export --> snapshot
+        export --> pages
+    end
+
+    boc --> stage
+    statcan --> stage
+    quality -. Fail .-> rollback("Roll back transaction<br/>Preserve the last successful report")
+    commit --> export
+
+    classDef source fill:#E8F1FC,stroke:#46739F,color:#123452,stroke-width:1.4px
+    classDef process fill:#F0F4FA,stroke:#617A98,color:#19344E,stroke-width:1.4px
+    classDef decision fill:#FFF3D7,stroke:#A66B15,color:#553405,stroke-width:1.6px
+    classDef committed fill:#234968,stroke:#234968,color:#FFFFFF,stroke-width:1.4px
+    classDef delivery fill:#E4F4EF,stroke:#337B6A,color:#163F37,stroke-width:1.4px
+    classDef failure fill:#FBECE9,stroke:#A75347,color:#682E26,stroke-width:1.4px
+    class boc,statcan source
+    class stage,merge,model process
+    class quality decision
+    class commit committed
+    class export,snapshot,pages delivery
     class rollback failure
-    style transaction fill:none,stroke:#64748B
+    style sources fill:none,stroke:#46739F,stroke-width:1px
+    style warehouse fill:none,stroke:#617A98,stroke-width:1px
+    style publish fill:none,stroke:#337B6A,stroke-width:1px
 ~~~
 
 - **Incremental load.** Daily requests overlap the latest stored observation by 45 calendar days. Each run rechecks the small CPI history. The key is `(series_id, observed_on)`, where CPI uses the first day of its reference month. Only new keys and changed values are written. A revision records the prior value, new value, and UTC detection time. Run `python run.py --reconcile` to recheck the full daily history.
