@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       publish: ${{ steps.site.outputs.publish }}
+      backup: ${{ steps.backup.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,11 +29,20 @@ jobs:
         with:
           python-version: '3.13'
       - name: Restore most recent snapshot
+        id: restore
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY_ID: ${{ github.repository_id }}
         run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" -F per_page=100 --method GET |
+            jq -s '
+              [ .[][] | select(
+                (.tag_name | startswith("data-backup-v1-")) and
+                (.draft == false) and
+                any(.assets[]; .name == "economics.duckdb" and .state == "uploaded")
+              ) ] | sort_by(.published_at, .id) | reverse
+            ' > "$RUNNER_TEMP/published-backups.json"
           run_id=$(gh api --paginate --method GET \
             "repos/$GITHUB_REPOSITORY/actions/artifacts" \
             -f name=economic-pipeline-snapshot -F per_page=100 |
@@ -48,19 +58,38 @@ jobs:
             test -s output/economics.duckdb
             test -s output/trends.md
           else
-            echo 'No retained snapshot. Loading the full source history.'
+            backup=$(jq -r 'first(.[]).tag_name // empty' "$RUNNER_TEMP/published-backups.json")
+            if [[ -n "$backup" ]]; then
+              gh release download "$backup" --pattern economics.duckdb --dir output --repo "$GITHUB_REPOSITORY"
+              test -s output/economics.duckdb
+              echo "Restored durable backup $backup" >> "$GITHUB_STEP_SUMMARY"
+              echo 'reconcile=true' >> "$GITHUB_OUTPUT"
+            else
+              echo 'No retained snapshot or durable backup. Loading the full source history.'
+            fi
           fi
       - name: Load and validate observations
         id: pipeline
         shell: bash
+        env:
+          RECONCILE_RESTORED_HISTORY: ${{ steps.restore.outputs.reconcile }}
         run: |
-          if [[ "$(date -u +%u)" == 1 ]]; then
+          if [[ "$RECONCILE_RESTORED_HISTORY" == true || "$(date -u +%u)" == 1 ]]; then
             python run.py --reconcile
           else
             python run.py
           fi
+      - name: Check if the revision history has a durable backup
+        id: backup
+        shell: bash
+        env:
+          TAG: ${{ steps.pipeline.outputs.backup_tag }}
+        run: |
+          if ! jq -e --arg tag "$TAG" 'any(.[]; .tag_name == $tag)' "$RUNNER_TEMP/published-backups.json" >/dev/null; then
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          fi
       - name: Save changed snapshot
-        if: steps.pipeline.outputs.changed == 'true'
+        if: steps.pipeline.outputs.changed == 'true' || steps.backup.outputs.tag != ''
         uses: actions/upload-artifact@v4
         with:
           name: economic-pipeline-snapshot
@@ -100,6 +129,42 @@ jobs:
         uses: actions/upload-pages-artifact@v4
         with:
           path: output/site
+
+  backup:
+    needs: refresh
+    if: ${{ !cancelled() && needs.refresh.outputs.backup != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: economic-pipeline-snapshot
+          path: checkpoint
+      - name: Publish revision checkpoint
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.refresh.outputs.backup }}
+        run: |
+          asset=checkpoint/economics.duckdb
+          test -s "$asset"
+          release=$(gh api --paginate --method GET "repos/$GITHUB_REPOSITORY/releases" -F per_page=100 |
+            jq -sc --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)] | first // empty')
+          if [[ -z "$release" ]]; then
+            gh release create "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title 'Economic data recovery checkpoint' \
+              --notes "DuckDB snapshot with the revision history from Actions run $GITHUB_RUN_ID."
+          elif [[ "$(jq -r '.draft' <<< "$release")" == true ]]; then
+            if ! jq -e 'any(.assets[]; .name == "economics.duckdb" and .state == "uploaded")' <<< "$release" >/dev/null; then
+              gh release upload "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --clobber
+            fi
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+          else
+            jq -e 'any(.assets[]; .name == "economics.duckdb" and .state == "uploaded")' <<< "$release" >/dev/null
+          fi
 
   deploy:
     needs: refresh

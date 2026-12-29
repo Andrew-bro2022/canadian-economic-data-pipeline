@@ -5,7 +5,8 @@ from html import escape
 
 TITLE = "Canadian Economic Trends"
 DEMO_NOTICE = "Synthetic demo data for pipeline verification."
-DAILY_HEADERS = ("Indicator", "Observation date", "Value")
+SOURCE_HEADERS = ("Indicator", "Latest observation", "Source release", "Value")
+WORKFLOW_URL = "https://github.com/Andrew-bro2022/canadian-economic-data-pipeline/actions/workflows/refresh.yml"
 MONTHLY_HEADERS = (
     "Month", "Policy rate (%)", "Rate move (bp)", "USD/CAD", "FX move (%)",
     "CPI index", "CPI YoY (%)", "CPI source release",
@@ -44,7 +45,7 @@ def html_table(headers, rows):
     return f'<div class="table-frame"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
-def render_reports(daily, months, demo):
+def render_reports(latest, months, demo, validated_at):
     monthly = [
         (
             month.strftime("%Y-%m"), metric(rate, ".2f"), metric(rate_move, "+.0f"),
@@ -54,12 +55,17 @@ def render_reports(daily, months, demo):
         for month, rate, rate_move, fx, fx_move, cpi, cpi_yoy, release in months
     ]
     sections = (
-        ("Latest daily observations", DAILY_HEADERS, daily),
+        ("Latest validated observations", SOURCE_HEADERS, latest),
         ("Closed-month trends", MONTHLY_HEADERS, monthly),
     )
     md = [f"# {TITLE}"]
     if demo:
         md.append(f"*{DEMO_NOTICE}*")
+    stamp = validated_at.strftime("%Y-%m-%d %H:%M UTC")
+    status = f"**Report validated** {stamp} · All three sources passed quality checks."
+    if not demo:
+        status += f" [Latest workflow runs]({WORKFLOW_URL})"
+    md.append(status)
     for title, headers, rows in sections:
         md.extend((f"## {title}", markdown_table(headers, rows)))
     md.extend(NOTES)
@@ -70,6 +76,7 @@ def render_reports(daily, months, demo):
         for title, headers, rows in sections
     )
     notice = f'<p class="notice">{DEMO_NOTICE}</p>' if demo else ""
+    runs = "" if demo else f'<a href="{WORKFLOW_URL}">Latest workflow runs</a>'
     notes = "".join(f"<p>{escape(note)}</p>" for note in NOTES)
     sources = " · ".join(f'<a href="{escape(url)}">{escape(label)}</a>' for label, url in SOURCES)
     html = f"""<!doctype html>
@@ -88,6 +95,10 @@ def render_reports(daily, months, demo):
   section + section {{ margin-top: 2rem; }}
   h2 {{ margin: 0 0 .65rem; font-size: 1.25rem; }}
   .notice {{ display: inline-block; margin: 0 0 1.25rem; padding: .4rem .7rem; background: #fff0cc; }}
+  .status {{ display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem 1rem; margin: 0 0 1.5rem;
+             padding: .7rem .9rem; border-left: 4px solid #188979; background: #e8f4f0; color: #1c5146; }}
+  .status time {{ font-variant-numeric: tabular-nums; }}
+  .status a {{ margin-inline-start: auto; }}
   .table-frame {{ overflow-x: auto; border: 1px solid #cddbe4; border-radius: .55rem; background: white; }}
   table {{ width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }}
   th, td {{ padding: .62rem .8rem; text-align: right; border-bottom: 1px solid #dce5eb; white-space: nowrap; }}
@@ -104,6 +115,8 @@ def render_reports(daily, months, demo):
 <header><div class="wrap"><h1>{TITLE}</h1><p>Policy rates, exchange rates and consumer prices</p></div></header>
 <main class="wrap">
 {notice}
+<div class="status"><strong>Report validated</strong> <time datetime="{validated_at.isoformat()}">{stamp}</time>
+  <span>All three sources passed quality checks.</span> {runs}</div>
 {blocks}
 <footer>{notes}<p>{sources}</p></footer>
 </main>

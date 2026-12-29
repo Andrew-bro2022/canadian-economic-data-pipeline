@@ -2,12 +2,15 @@
 
 *Synthetic demo data for pipeline verification.*
 
-## Latest daily observations
+**Report validated** 2025-06-04 12:00 UTC · All three sources passed quality checks.
 
-| Indicator | Observation date | Value |
-| --- | --- | --- |
-| Policy rate (%) | 2025-06-03 | 2.75 |
-| USD/CAD (CAD per USD) | 2025-06-03 | 1.3650 |
+## Latest validated observations
+
+| Indicator | Latest observation | Source release | Value |
+| --- | --- | --- | --- |
+| Policy rate (%) | 2025-06-03 | — | 2.75 |
+| USD/CAD (CAD per USD) | 2025-06-03 | — | 1.3650 |
+| All-items CPI (2002 = 100) | 2025-04 | 2025-05-15 | 153.2 |
 
 ## Closed-month trends
 

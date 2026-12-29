@@ -1,14 +1,16 @@
 """Load Canadian rate, exchange rate and inflation data and publish a trend report."""
 
 import argparse
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
-from urllib.error import URLError
+from time import sleep
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -23,10 +25,23 @@ HISTORY_START = date(2017, 1, 1)
 LOOKBACK_DAYS = 45
 MAX_AGE_DAYS = 7
 DEMO_DATE = date(2025, 6, 4)
+RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}
 
 
 class QualityError(ValueError):
     pass
+
+
+def fetch_json(request):
+    for attempt in range(3):
+        try:
+            with urlopen(request, timeout=30) as response:
+                return json.load(response)
+        except (URLError, TimeoutError) as error:
+            if attempt == 2 or (isinstance(error, HTTPError) and error.code not in RETRYABLE_HTTP_CODES):
+                raise
+            print(f"Retrying {request.host} after {error}", file=sys.stderr)
+            sleep(2**attempt)
 
 
 def load_payload(series, start, end, fixtures):
@@ -35,8 +50,7 @@ def load_payload(series, start, end, fixtures):
     query = urlencode({"start_date": start, "end_date": end})
     url = f"https://www.bankofcanada.ca/valet/observations/{series}/json?{query}"
     request = Request(url, headers={"User-Agent": "CanadianEconomicDataPipeline/1.0"})
-    with urlopen(request, timeout=30) as response:
-        return json.load(response)
+    return fetch_json(request)
 
 
 def parse_observations(payload, series, start, end, fixtures):
@@ -118,8 +132,7 @@ def stage_cpi(db, as_of, fixtures):
             data=json.dumps([{"vectorId": 41690973, "latestN": periods}]).encode("utf-8"),
             headers={"Content-Type": "application/json", "User-Agent": "CanadianEconomicDataPipeline/2.0"},
         )
-        with urlopen(request, timeout=30) as response:
-            payload = json.load(response)
+        payload = fetch_json(request)
     try:
         result, = payload
         series = result["object"]
@@ -212,8 +225,8 @@ def merge_observations(db, detected_at):
     return added, revised, checked - added - revised
 
 
-def trend_reports(db, as_of, demo):
-    daily = []
+def report_rows(db, as_of):
+    latest = []
     for series, label in SERIES.items():
         day, value = db.execute(
             """
@@ -223,9 +236,28 @@ def trend_reports(db, as_of, demo):
             [series],
         ).fetchone()
         precision = ".2f" if series == "V39079" else ".4f"
-        daily.append((label, str(day), format(value, precision)))
+        latest.append((label, str(day), "—", format(value, precision)))
+    month, release, index = db.execute(
+        """
+        SELECT observed_on, source_release_date, value
+        FROM observations JOIN cpi_release_dates ON reference_month = observed_on
+        WHERE series_id = ? ORDER BY observed_on DESC LIMIT 1
+        """,
+        [CPI_SERIES],
+    ).fetchone()
+    latest.append(("All-items CPI (2002 = 100)", month.strftime("%Y-%m"), str(release), format(index, ".1f")))
     months = db.execute((ROOT / "monthly.sql").read_text(encoding="utf-8"), [as_of]).fetchall()
-    return render_reports(daily, months, demo)
+    return latest, months
+
+
+def revision_backup_tag(db):
+    revisions = db.execute("""
+        SELECT id, series_id, observed_on, previous_value, revised_value,
+               epoch_us(detected_at)
+        FROM revisions ORDER BY id
+    """).fetchall()
+    encoded = json.dumps(revisions, default=str, separators=(",", ":")).encode("utf-8")
+    return "data-backup-v1-" + sha256(encoded).hexdigest()[:24]
 
 
 def write_report(path, content):
@@ -254,11 +286,22 @@ def run(output, as_of, fixtures=None, reconcile=False):
             db.execute((ROOT / "schema.sql").read_text(encoding="utf-8"))
             stage_observations(db, as_of, fixtures, reconcile)
             releases_changed = stage_cpi(db, as_of, fixtures)
-            added, revised, unchanged = merge_observations(db, datetime.now(timezone.utc))
-            content, html = trend_reports(db, as_of, bool(fixtures))
-            saved = db.execute("SELECT content FROM published_report").fetchone()
-            if saved != (content,):
-                db.execute("INSERT OR REPLACE INTO published_report VALUES (true, ?)", [content])
+            checked_at = datetime.now(timezone.utc)
+            added, revised, unchanged = merge_observations(db, checked_at)
+            backup_tag = revision_backup_tag(db)
+            latest, months = report_rows(db, as_of)
+            saved_content, saved_stamp = db.execute(
+                "SELECT content, validated_at AT TIME ZONE 'UTC' FROM published_report"
+            ).fetchone() or (None, None)
+            validation_stamp = datetime.combine(as_of, time(12), timezone.utc) if fixtures else checked_at
+            previous_stamp = saved_stamp.replace(tzinfo=timezone.utc) if saved_stamp else validation_stamp
+            content, html = render_reports(latest, months, bool(fixtures), previous_stamp)
+            if saved_content != content or not saved_stamp:
+                content, html = render_reports(latest, months, bool(fixtures), validation_stamp)
+                db.execute(
+                    "INSERT OR REPLACE INTO published_report VALUES (true, ?, ?)",
+                    [content, validation_stamp],
+                )
             db.execute("COMMIT")
         except Exception:
             db.execute("ROLLBACK")
@@ -271,6 +314,7 @@ def run(output, as_of, fixtures=None, reconcile=False):
         "inserted": added, "revised": revised, "unchanged": unchanged,
         "report_written": report_written, "html_written": html_written,
         "changed": bool(added or revised or releases_changed or report_written or html_written),
+        "backup_tag": backup_tag, "checked_at": checked_at.isoformat(),
     }
     print(json.dumps(result))
     return result
@@ -288,10 +332,21 @@ def main():
         result = run(args.output, as_of, fixtures, args.reconcile)
     except (ValueError, OSError, URLError, duckdb.Error) as error:
         print(f"FAIL: {error}", file=sys.stderr)
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                summary.write("## Refresh failed\n\nSee the load step log for the error. This run did not deploy a report.\n")
         return 1
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
             outputs.write(f"changed={str(result['changed']).lower()}\n")
+            outputs.write(f"backup_tag={result['backup_tag']}\n")
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            summary.write(
+                f"## Data quality checks passed\n\nValidated at {result['checked_at']}.\n\n"
+                f"| Inserted | Revised | Unchanged |\n| ---: | ---: | ---: |\n"
+                f"| {result['inserted']} | {result['revised']} | {result['unchanged']} |\n"
+            )
     return 0
 
 

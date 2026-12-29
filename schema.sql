@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS published_report (
     content VARCHAR NOT NULL
 );
 
+ALTER TABLE published_report ADD COLUMN IF NOT EXISTS validated_at TIMESTAMPTZ;
+
 CREATE TABLE IF NOT EXISTS cpi_release_dates (
     reference_month DATE PRIMARY KEY,
     source_release_date DATE NOT NULL

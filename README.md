@@ -1,6 +1,6 @@
 # Canadian Economic Data Pipeline
 
-Track Canadian inflation, monetary policy and the US dollar exchange rate in one monthly report. The pipeline combines daily Bank of Canada observations with Statistics Canada’s monthly CPI, records revisions in DuckDB, and preserves the last successful report when a quality check fails.
+Track Canadian inflation, monetary policy and the US dollar exchange rate in one monthly report. The pipeline combines daily Bank of Canada observations with Statistics Canada’s monthly CPI, records revisions in DuckDB, and preserves the last successful report when a quality check fails. Durable checkpoints retain the revision history if short-lived workflow artifacts expire.
 
 [Live data report](https://andrew-bro2022.github.io/canadian-economic-data-pipeline/) · [Sample report](examples/demo-trends.md) · [Acceptance tests](tests/test_pipeline.py) · [Scheduled refresh](.github/workflows/refresh.yml)
 
@@ -56,10 +56,12 @@ flowchart TB
     subgraph publish["Report delivery"]
         export("Export changed report files<br/>Markdown · standalone HTML")
         snapshot("GitHub Actions<br/>Store changed snapshot")
+        backup("GitHub Releases<br/>Back up revision history")
         pages("GitHub Pages · when enabled<br/>Deploy changed HTML")
 
         export --> snapshot
         export --> pages
+        snapshot -->|New revision history| backup
     end
 
     boc --> stage
@@ -77,7 +79,7 @@ flowchart TB
     class stage,merge,model process
     class quality decision
     class commit committed
-    class export,snapshot,pages delivery
+    class export,snapshot,backup,pages delivery
     class rollback failure
     style sources fill:none,stroke:#46739F,stroke-width:1px
     style warehouse fill:none,stroke:#617A98,stroke-width:1px
@@ -85,8 +87,9 @@ flowchart TB
 ~~~
 
 - **Incremental load.** Daily requests overlap the latest stored observation by 45 calendar days. Each run rechecks the small CPI history. The key is `(series_id, observed_on)`, where CPI uses the first day of its reference month. Only new keys and changed values are written. A revision records the prior value, new value, and UTC detection time. Run `python run.py --reconcile` to recheck the full daily history.
-- **Quality checks.** All three series must pass value, key, coverage and freshness checks before commit. Daily values may lag by up to seven calendar days for closures and delays. CPI must cover consecutive reference months and reach one of the two previous calendar months, allowing for the publication lag.
+- **Quality checks.** All three series must pass value, key, coverage and freshness checks before commit. Daily values may lag by up to seven calendar days for closures and delays. CPI must cover consecutive reference months and reach one of the two previous calendar months, allowing for the publication lag. Transient source requests get up to two retries before the refresh fails.
 - **Report.** [Monthly SQL](monthly.sql) uses the last available daily observation in each closed month. Rate moves compare consecutive months in basis points, FX moves compare consecutive months in percent, and CPI compares the same reference month a year earlier. Missing observations or comparison periods appear as a dash.
+- **Observability.** The report lists the latest validated observation for each source and the UTC time its content was last validated for publication. An unchanged refresh leaves that report timestamp intact. Actions records the validation time in each successful run’s summary and the individual source checks in its load log.
 - **Recovery.** Quality failures roll back the database transaction and preserve both report files. Each file is replaced atomically, and a successful retry repairs a missing or stale export from the committed data.
 
 ## Verification and automation
@@ -101,6 +104,21 @@ Changed input  inserted=1  revised=1  report_written=true
 
 After running the demo, run the suite with `.venv/bin/python -m unittest discover -s tests -v` on macOS or Linux, or `\.venv\Scripts\python.exe -m unittest discover -s tests -v` on Windows.
 
-GitHub Actions runs the demo and acceptance tests on pushes and pull requests. The refresh workflow runs on weekdays at 22:35 UTC or on manual dispatch from the default branch. Monday runs recheck the full daily history. A successful refresh with changes uploads a DuckDB and report snapshot. The next refresh reuses the most recent retained snapshot. Snapshots expire after 90 days. If all snapshots expire, the workflow rebuilds current observations from the sources and earlier detected revisions are unavailable to that run.
+GitHub Actions runs the demo and acceptance tests on pushes and pull requests. The refresh workflow runs on weekdays at 22:35 UTC or on manual dispatch from the default branch. Monday runs recheck the full daily history. Successful refreshes save changed DuckDB and report files as 90-day Actions artifacts.
 
 To publish the live report, set the repository’s Pages source to **GitHub Actions** and set the repository Actions variable `PUBLISH_REPORT` to `true`. The refresh deploys the HTML only after quality checks pass and when it differs from the live page. The database and generated files stay in workflow artifacts, with the HTML report also available through Pages.
+
+## Backup and recovery
+
+The first successful refresh creates a GitHub prerelease checkpoint containing `economics.duckdb`. Subsequent checkpoints are created when the revision log changes. Each tag identifies the revision history in its database, so unchanged runs reuse the existing checkpoint. These are recovery assets and do not have the Actions artifact expiration window.
+
+The workflow first restores the most recent available Actions artifact. When none remains, it downloads the latest published recovery checkpoint and reconciles the full source history before publishing again. If both stores are empty, it initializes from the source data. A failed download aborts the run so it cannot silently replace a database with an empty one.
+
+| Recovery drill | Verified behavior |
+| --- | --- |
+| Record a synthetic USD/CAD revision from 1.3700 to 1.4000 | The report updates and the DuckDB checkpoint contains the first audit row. |
+| Introduce a duplicate observation | The quality check fails and the prior successful HTML stays byte-for-byte intact. |
+| Restore just the checkpoint into a fresh output directory and correct the input | A new observation and a second revision are loaded. Both audit rows survive and the HTML is regenerated. |
+| Repeat the successful run with identical data | The change count returns to zero and both the report and checkpoint tag are reused. |
+
+To replay the drill, run the acceptance suite above. To recover a live run locally, download `economics.duckdb` from the newest available checkpoint under [GitHub Releases](https://github.com/Andrew-bro2022/canadian-economic-data-pipeline/releases), put it in a new output directory, and run `python run.py --reconcile --output <directory>`.

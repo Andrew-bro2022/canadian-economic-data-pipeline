@@ -1,14 +1,34 @@
 from datetime import date
 from decimal import Decimal
+from io import BytesIO
 import json
 from pathlib import Path
-from shutil import copytree
+from shutil import copy2, copytree
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request
 
 import duckdb
 
-from pipeline import DEMO_DATE, ROOT, QualityError, run
+from pipeline import DEMO_DATE, ROOT, QualityError, fetch_json, run
+
+
+class SourceFetchTest(unittest.TestCase):
+    def test_transient_service_error_retries_but_client_error_does_not(self):
+        source = Request("https://example.com/data")
+        unavailable = HTTPError(source.full_url, 503, "Unavailable", {}, None)
+        with patch("pipeline.urlopen", side_effect=[unavailable, BytesIO(b'{"ok": true}')]) as request:
+            with patch("pipeline.sleep") as wait:
+                self.assertEqual(fetch_json(source), {"ok": True})
+                wait.assert_called_once_with(1)
+                self.assertEqual(request.call_count, 2)
+        invalid = HTTPError(source.full_url, 400, "Bad request", {}, None)
+        with patch("pipeline.urlopen", side_effect=invalid) as request:
+            with self.assertRaises(HTTPError):
+                fetch_json(source)
+            self.assertEqual(request.call_count, 1)
 
 
 class PipelineAcceptanceTest(unittest.TestCase):
@@ -117,6 +137,49 @@ class PipelineAcceptanceTest(unittest.TestCase):
         self.assertIn("| 154.0 | +2.50 | 2025-05-15 |", self.report.read_text(encoding="utf-8"))
         with duckdb.connect(str(self.db), read_only=True) as db:
             self.assertEqual(db.execute("SELECT series_id FROM revisions").fetchall(), [("V41690973",)])
+
+    def test_failure_then_restore_checkpoint_and_resume_publication(self):
+        initial = self.run_pipeline()
+        rows = self.finance_rows()
+        rows[2]["FXUSDCAD"]["v"] = "1.4000"
+        self.set_finance_rows(rows)
+        revised = self.run_pipeline()
+        self.assertNotEqual(initial["backup_tag"], revised["backup_tag"])
+        self.assertEqual(revised["revised"], 1)
+        checkpoint = self.output.parent / "checkpoint.duckdb"
+        copy2(self.db, checkpoint)
+        last_good_report = self.html.read_bytes()
+        self.assertIn(b"Report validated", last_good_report)
+        self.assertIn(b"All three sources passed quality checks", last_good_report)
+        self.assertIn(b"2025-05-15", last_good_report)
+
+        self.set_finance_rows(rows + [rows[-1]])
+        with self.assertRaisesRegex(QualityError, "duplicate primary key"):
+            self.run_pipeline()
+        self.assertEqual(self.html.read_bytes(), last_good_report)
+
+        # Recreate the workspace from only the durable database, as a new runner would.
+        restored = self.output.parent / "restored"
+        restored.mkdir()
+        restored_db = restored / self.db.name
+        copy2(checkpoint, restored_db)
+        rows[2]["FXUSDCAD"]["v"] = "1.4100"
+        rows.append({"d": "2025-06-04", "FXUSDCAD": {"v": "1.3620"}})
+        self.set_finance_rows(rows)
+        result = run(restored, DEMO_DATE, self.fixtures, reconcile=True)
+        self.assertEqual((result["inserted"], result["revised"]), (1, 1))
+        restored_html = restored / "demo-report" / "index.html"
+        self.assertIn(b"1.4100", restored_html.read_bytes())
+        with duckdb.connect(str(restored_db), read_only=True) as db:
+            self.assertEqual(db.execute(
+                "SELECT previous_value, revised_value FROM revisions ORDER BY id"
+            ).fetchall(), [
+                (Decimal("1.3700"), Decimal("1.4000")),
+                (Decimal("1.4000"), Decimal("1.4100")),
+            ])
+        rerun = run(restored, DEMO_DATE, self.fixtures)
+        self.assertEqual(rerun["backup_tag"], result["backup_tag"])
+        self.assertFalse(rerun["changed"])
 
 
 if __name__ == "__main__":
