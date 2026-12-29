@@ -1,0 +1,68 @@
+name: Refresh Bank of Canada data
+
+on:
+  schedule:
+    - cron: '35 22 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: bank-of-canada-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Restore most recent snapshot
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+        run: |
+          run_id=$(gh api --paginate --method GET \
+            "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+            -f name=economic-pipeline-snapshot -F per_page=100 |
+            jq -sr --arg branch "$GITHUB_REF_NAME" --arg repo_id "$REPOSITORY_ID" '
+              [.[].artifacts[] | select(
+                .expired == false and
+                .workflow_run.head_branch == $branch and
+                (.workflow_run.head_repository_id | tostring) == $repo_id
+              )] | sort_by(.created_at, .id) | last | .workflow_run.id // empty
+            ')
+          if [[ -n "$run_id" ]]; then
+            gh run download "$run_id" --name economic-pipeline-snapshot --dir output
+            test -s output/economics.duckdb
+            test -s output/trends.md
+          else
+            echo 'No retained snapshot. Loading the full source history.'
+          fi
+      - name: Load and validate observations
+        id: pipeline
+        shell: bash
+        run: |
+          if [[ "$(date -u +%u)" == 1 ]]; then
+            python run.py --reconcile
+          else
+            python run.py
+          fi
+      - name: Save changed snapshot
+        if: steps.pipeline.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: economic-pipeline-snapshot
+          path: |
+            output/economics.duckdb
+            output/trends.md
+          if-no-files-found: error
+          retention-days: 90
