@@ -1,0 +1,48 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.16.0/schema.json",
+  "name": "5b254ce33d474d619094",
+  "visual": {
+    "visualType": "textbox",
+    "objects": {
+      "general": [
+        {
+          "properties": {
+            "paragraphs": [
+              {
+                "textRuns": [
+                  {
+                    "value": "Canadian Economic Trends",
+                    "textStyle": {
+                      "fontSize": "34pt",
+                      "fontWeight": "bold",
+                      "color": "#163346"
+                    }
+                  }
+                ]
+              },
+              {
+                "textRuns": [
+                  {
+                    "value": "Monthly inflation, monetary policy and USD/CAD",
+                    "textStyle": {
+                      "fontSize": "16pt",
+                      "color": "#496575"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "position": {
+    "x": 44,
+    "y": 26,
+    "width": 1140,
+    "height": 112,
+    "z": 0,
+    "tabOrder": 0
+  }
+}

@@ -1,0 +1,12 @@
+canadian_economy:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: "{{ env_var('ECONOMICS_ANALYTICS_DB') }}"
+      schema: analytics
+      threads: 2
+      attach:
+        - path: "{{ env_var('ECONOMICS_SOURCE_DB') }}"
+          alias: source_data
+          read_only: true

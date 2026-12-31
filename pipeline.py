@@ -346,6 +346,7 @@ def main():
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
             outputs.write(f"changed={str(result['changed']).lower()}\n")
             outputs.write(f"backup_tag={result['backup_tag']}\n")
+            outputs.write(f"as_of={as_of.isoformat()}\n")
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             summary.write(

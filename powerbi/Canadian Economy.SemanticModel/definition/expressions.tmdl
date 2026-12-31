@@ -1,0 +1,4 @@
+expression CsvLocation = "C:\dev\Github\canadian-economic-data-pipeline\output\analytics\canada_economy_monthly.csv" meta [IsParameterQuery = true, Type = "Text", IsParameterQueryRequired = true]
+	lineageTag: 3a385f05-1fa5-4eab-9fdb-e9f283cc2b0d
+
+	annotation PBI_ResultType = Text

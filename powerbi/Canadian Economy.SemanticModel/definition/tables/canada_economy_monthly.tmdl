@@ -1,0 +1,121 @@
+table canada_economy_monthly
+	lineageTag: 8ae5b2a6-b307-400a-9509-f54a4d9afabe
+
+	column month
+		dataType: dateTime
+		formatString: yyyy-MM-dd
+		lineageTag: 2b13c75b-b6aa-44ea-acb8-58ad3ad6d9eb
+		summarizeBy: none
+		sourceColumn: month
+
+		variation Variation
+			isDefault
+			relationship: 37a12793-cdb1-4e2c-b436-1f1543ac9c12
+			defaultHierarchy: LocalDateTable_e2b18bb5-07ce-49c8-8a50-e9c4ab4abd60.'Date Hierarchy'
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column policy_rate
+		dataType: double
+		lineageTag: 878ec1b4-622a-401c-be1a-3a35ed998a18
+		summarizeBy: sum
+		sourceColumn: policy_rate
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column policy_change_bp
+		dataType: double
+		formatString: 0
+		lineageTag: 840d591c-bfe6-45a6-b72a-c4a33490bcab
+		summarizeBy: sum
+		sourceColumn: policy_change_bp
+
+		annotation SummarizationSetBy = Automatic
+
+	column usd_cad
+		dataType: double
+		lineageTag: a26c66e0-0764-465f-b44d-b0008720de30
+		summarizeBy: sum
+		sourceColumn: usd_cad
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column usd_cad_change_pct
+		dataType: double
+		lineageTag: 8df08139-84b4-4623-8914-8eaf6baebe86
+		summarizeBy: sum
+		sourceColumn: usd_cad_change_pct
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column cpi_index
+		dataType: double
+		lineageTag: 862aad16-37f9-4970-938c-6734eb9fcc3b
+		summarizeBy: sum
+		sourceColumn: cpi_index
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column cpi_yoy_pct
+		dataType: double
+		lineageTag: 763e680f-33fc-4461-af12-58baf9800a60
+		summarizeBy: sum
+		sourceColumn: cpi_yoy_pct
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column source_release_date
+		dataType: dateTime
+		formatString: yyyy-MM-dd
+		lineageTag: 5b1b816e-64d5-4535-89ef-dae21cce4329
+		summarizeBy: none
+		sourceColumn: source_release_date
+
+		variation Variation
+			isDefault
+			relationship: cd59dd69-9162-4f18-a710-d64be8d82924
+			defaultHierarchy: LocalDateTable_08652b5c-ec27-4660-a6df-16629490a898.'Date Hierarchy'
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	partition canada_economy_monthly = m
+		mode: import
+		source =
+				let
+				    Source = if Text.StartsWith(CsvLocation, "https://")
+				        then Web.Contents(CsvLocation)
+				        else File.Contents(CsvLocation),
+				    Csv = Csv.Document(Source, [
+				        Delimiter = ",",
+				        Encoding = 65001,
+				        QuoteStyle = QuoteStyle.Csv
+				    ]),
+				    Headers = Table.PromoteHeaders(Csv, [PromoteAllScalars = true]),
+				    Types = Table.TransformColumnTypes(Headers, {
+				        {"month", type date},
+				        {"policy_rate", type number},
+				        {"policy_change_bp", type number},
+				        {"usd_cad", type number},
+				        {"usd_cad_change_pct", type number},
+				        {"cpi_index", type number},
+				        {"cpi_yoy_pct", type number},
+				        {"source_release_date", type date}
+				    }, "en-US")
+				in
+				    Types
+
+	annotation PBI_ResultType = Table

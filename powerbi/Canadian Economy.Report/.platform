@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "Report",
+    "displayName": "Canadian Economy"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "148aafb6-698f-4ce9-9c35-2c36f64976a9"
+  }
+}

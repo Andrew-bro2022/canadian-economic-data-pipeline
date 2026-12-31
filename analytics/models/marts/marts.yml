@@ -1,0 +1,23 @@
+version: 2
+
+models:
+  - name: fct_canada_economy_monthly
+    description: One row per observed closed calendar month, with Canadian inflation, policy and FX.
+    columns:
+      - name: month
+        description: First day of the reference month.
+        data_tests: [unique, not_null]
+      - name: policy_rate
+        description: Last available policy rate in the month, in percent.
+      - name: policy_change_bp
+        description: Difference from the preceding calendar month, in basis points.
+      - name: usd_cad
+        description: Last available daily average exchange rate, in CAD per USD.
+      - name: usd_cad_change_pct
+        description: Percentage change from the preceding calendar month.
+      - name: cpi_index
+        description: Canadian all-items CPI, 2002 equals 100, not seasonally adjusted.
+      - name: cpi_yoy_pct
+        description: Percentage change from the same calendar month one year earlier.
+      - name: source_release_date
+        description: Statistics Canada release date for the current CPI observation.

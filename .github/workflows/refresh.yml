@@ -80,6 +80,14 @@ jobs:
           else
             python run.py
           fi
+      - name: Validate and export the dbt analytics model
+        shell: bash
+        env:
+          AS_OF: ${{ steps.pipeline.outputs.as_of }}
+        run: |
+          python -m pip install -r analytics/requirements.txt
+          python analytics/build.py --as-of "$AS_OF"
+          cp output/analytics/canada_economy_monthly.csv output/site/canada_economy_monthly.csv
       - name: Compare the versioned monthly report
         id: monthly
         shell: bash
@@ -119,7 +127,7 @@ jobs:
         id: pages
         if: vars.PUBLISH_REPORT == 'true'
         uses: actions/configure-pages@v5
-      - name: Check whether the live report differs
+      - name: Compare the live report and analytics CSV
         id: site
         if: vars.PUBLISH_REPORT == 'true'
         shell: bash
@@ -129,17 +137,21 @@ jobs:
           : "${PAGES_URL:?GitHub Pages URL is missing}"
           previous=$(mktemp)
           trap 'rm -f "$previous"' EXIT
-          status=$(curl --silent --show-error --location --retry 2 --max-time 20 \
-            --output "$previous" --write-out '%{http_code}' "${PAGES_URL%/}/index.html")
-          case "$status" in
-            200)
-              if ! cmp --silent "$previous" output/site/index.html; then
-                echo 'publish=true' >> "$GITHUB_OUTPUT"
-              fi
-              ;;
-            404) echo 'publish=true' >> "$GITHUB_OUTPUT" ;;
-            *) echo "Unable to compare GitHub Pages report (HTTP $status)" >&2; exit 1 ;;
-          esac
+          for file in index.html canada_economy_monthly.csv; do
+            status=$(curl --silent --show-error --location --retry 2 --max-time 20 \
+              --output "$previous" --write-out '%{http_code}' "${PAGES_URL%/}/$file")
+            case "$status" in
+              200)
+                if cmp --silent "$previous" "output/site/$file"; then
+                  continue
+                fi
+                ;;
+              404) ;;
+              *) echo "Unable to compare GitHub Pages content (HTTP $status)" >&2; exit 1 ;;
+            esac
+            echo 'publish=true' >> "$GITHUB_OUTPUT"
+            break
+          done
       - name: Upload the changed Pages report
         if: steps.site.outputs.publish == 'true'
         uses: actions/upload-pages-artifact@v4

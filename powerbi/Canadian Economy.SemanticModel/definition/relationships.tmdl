@@ -1,0 +1,9 @@
+relationship 37a12793-cdb1-4e2c-b436-1f1543ac9c12
+	joinOnDateBehavior: datePartOnly
+	fromColumn: canada_economy_monthly.month
+	toColumn: LocalDateTable_e2b18bb5-07ce-49c8-8a50-e9c4ab4abd60.Date
+
+relationship cd59dd69-9162-4f18-a710-d64be8d82924
+	joinOnDateBehavior: datePartOnly
+	fromColumn: canada_economy_monthly.source_release_date
+	toColumn: LocalDateTable_08652b5c-ec27-4660-a6df-16629490a898.Date

@@ -32,6 +32,33 @@ CPI is retrieved from the [Statistics Canada Web Data Service](https://www.statc
 
 ## Architecture
 
+### dbt analytics build
+
+The dbt project reads the validated ingestion database and materializes a monthly model in a separate DuckDB file. It builds and tests the model, reconciles the most recent 12 closed months against the existing report SQL, and then exports all modeled months for Power BI.
+
+From the repository root on Windows:
+
+~~~powershell
+python run.py
+python -m venv output\analytics-venv
+.\output\analytics-venv\Scripts\python.exe -m pip install -r analytics/requirements.txt
+.\output\analytics-venv\Scripts\python.exe analytics\build.py
+~~~
+
+The CSV is written to `output/analytics/canada_economy_monthly.csv`. To reproduce the analytics build with the bundled synthetic data, run `python run.py --demo` and pass `--source output/demo.duckdb --output output/analytics-demo --as-of 2025-06-04` to `analytics/build.py`. The CI workflow checks this fixture build.
+
+The refresh workflow validates the dbt model before staging updates. When Pages publishing is enabled, it publishes the CSV alongside the web report and compares both files with their live versions. [Power Query import definition](analytics/power_query.m) uses a configurable CSV location and explicit types for the dates and metrics.
+
+### Power BI Desktop
+
+Open [Canadian Economy.pbip](powerbi/Canadian%20Economy.pbip) from Power BI Desktop. The report has three monthly trend charts and one shared date range slicer. For a local build, use **Transform data → Manage Parameters**, set `CsvLocation` to the full path of your generated CSV, and refresh. After the first analytics deployment, the parameter can point to the Pages CSV at `https://andrew-bro2022.github.io/canadian-economic-data-pipeline/canada_economy_monthly.csv`. Power BI's local model cache and per-user settings are excluded from Git.
+
+![Power BI Desktop showing monthly CPI, policy rate and USD/CAD](powerbi/preview.png)
+
+*Power BI Desktop preview from the local dbt export through November 2026.*
+
+### Ingestion and publishing
+
 ~~~mermaid
 flowchart TB
     accTitle: Canadian Economic Data Pipeline

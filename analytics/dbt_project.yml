@@ -1,0 +1,11 @@
+name: canadian_economy
+version: '1.0.0'
+config-version: 2
+profile: canadian_economy
+
+models:
+  canadian_economy:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table

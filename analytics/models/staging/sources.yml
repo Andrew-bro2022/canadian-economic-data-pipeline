@@ -1,0 +1,11 @@
+version: 2
+
+sources:
+  - name: economics
+    database: source_data
+    schema: main
+    tables:
+      - name: observations
+        description: Current validated values, keyed by series and observation date.
+      - name: cpi_release_dates
+        description: Source release dates for CPI reference months.
