@@ -2,6 +2,7 @@ from datetime import date
 from decimal import Decimal
 from io import BytesIO
 import json
+from os import replace
 import re
 from pathlib import Path
 from shutil import copy2, copytree
@@ -13,7 +14,7 @@ from urllib.request import Request
 
 import duckdb
 
-from pipeline import DEMO_DATE, ROOT, QualityError, fetch_json, run
+from pipeline import DEMO_DATE, ROOT, QualityError, fetch_json, revision_history, run
 from report import versioned_monthly_report
 
 
@@ -202,6 +203,44 @@ class PipelineAcceptanceTest(unittest.TestCase):
         rerun = run(restored, DEMO_DATE, self.fixtures)
         self.assertEqual(rerun["backup_tag"], result["backup_tag"])
         self.assertFalse(rerun["changed"])
+
+    def test_retry_repairs_html_after_export_failure_without_repeating_revision(self):
+        self.run_pipeline()
+        original_html = self.html.read_bytes()
+        rows = self.finance_rows()
+        rows[2]["FXUSDCAD"]["v"] = "1.4000"
+        self.set_finance_rows(rows)
+
+        def replace_report(source, target):
+            if target == self.html:
+                raise PermissionError("injected HTML export failure")
+            replace(source, target)
+
+        with patch("pipeline.os.replace", side_effect=replace_report):
+            with self.assertRaisesRegex(PermissionError, "injected HTML export failure"):
+                self.run_pipeline()
+
+        self.assertEqual(self.html.read_bytes(), original_html)
+        self.assertIn(
+            "| 2025-05 | 2.75 | +0 | 1.4000 | +0.72 |",
+            self.report.read_text(encoding="utf-8"),
+        )
+        with duckdb.connect(str(self.db), read_only=True) as db:
+            committed_revisions = revision_history(db)
+        self.assertEqual(
+            [row[1:5] for row in committed_revisions],
+            [("FXUSDCAD", date(2025, 5, 30), Decimal("1.3700"), Decimal("1.4000"))],
+        )
+
+        retry = self.run_pipeline()
+        self.assertEqual((retry["inserted"], retry["revised"]), (0, 0))
+        self.assertFalse(retry["report_written"])
+        self.assertTrue(retry["html_written"])
+        self.assertTrue(retry["changed"])
+        self.assertIn(b"1.4000", self.html.read_bytes())
+        with duckdb.connect(str(self.db), read_only=True) as db:
+            self.assertEqual(revision_history(db), committed_revisions)
+        self.assertFalse(self.run_pipeline()["changed"])
 
 
 if __name__ == "__main__":
