@@ -1,22 +1,35 @@
 # Canadian Economic Data Pipeline
 
-Track Canadian inflation, monetary policy and the US dollar exchange rate in one monthly report. The pipeline combines daily Bank of Canada observations with Statistics Canada’s monthly CPI, records revisions in DuckDB, and preserves the last successful report when a quality check fails. Durable checkpoints retain the revision history if short-lived workflow artifacts expire.
+**A source revision can flip the direction of an exchange-rate move.** With the bundled synthetic data, revising May's month-end USD/CAD from 1.3700 to 1.4000 changes the reported move from **−1.44% to +0.72%**. DuckDB keeps the original and revised values in an audit row.
 
-[Live data report](https://andrew-bro2022.github.io/canadian-economic-data-pipeline/) · [Sample report](examples/demo-trends.md) · [Acceptance tests](tests/test_pipeline.py) · [Scheduled refresh](.github/workflows/refresh.yml)
+This data engineering project combines daily Bank of Canada rates with monthly Statistics Canada CPI. Python validates the inputs, dbt builds a tested monthly dataset for Power BI, and GitHub Actions publishes the report and CSV.
+
+[Live report](https://andrew-bro2022.github.io/canadian-economic-data-pipeline/) · [Power BI project](powerbi/Canadian%20Economy.pbip) · [Published CSV](https://andrew-bro2022.github.io/canadian-economic-data-pipeline/canada_economy_monthly.csv) · [Run the demo](#run-locally)
+
+![Power BI Desktop showing year-over-year CPI, the month-end policy rate and USD/CAD, with a shared month filter](powerbi/preview.png)
+
+*Power BI Desktop preview from a local dbt export through November 2026.*
+
+| Synthetic acceptance scenario | Observed outcome |
+| --- | --- |
+| [Initial load](examples/demo-trends.md) | 22 observations inserted and a report written. |
+| Replay with identical inputs | 0 inserts, 0 revisions and no report rewrite. |
+| Load a new observation and a revised USD/CAD value | 1 insert, 1 recorded revision and an updated report. |
+| Inject a duplicate observation | The run fails validation and the last successful report stays intact. |
+| [Restore from a checkpoint](#backup-and-recovery) | The prior revision survives and the next revision is written to the restored database. |
 
 ## Run locally
 
-From the project directory with Python 3.11 or later, run:
+From the project directory with Python 3.11 or later, run the fixture demo twice against a fresh output directory.
 
 ~~~sh
-python run.py
+python run.py --demo --output output/quick-demo
+python run.py --demo --output output/quick-demo
 ~~~
 
-The command creates a local virtual environment, installs pinned DuckDB, and writes `output/economics.duckdb`, `output/trends.md` and a standalone web report at `output/site/index.html`. The initial run needs PyPI, Bank of Canada and Statistics Canada access. No API key is needed.
+The demo uses bundled synthetic observations. The first run creates a DuckDB file, a Markdown report and a standalone HTML report at `output/quick-demo/demo-report/index.html`. The second run prints `"report_written": false`. The bootstrap installs pinned DuckDB in `.venv` on first use, which normally requires PyPI access.
 
-Run the same command again to reuse the database. When the source values and report are unchanged, the summary reports zero inserts, zero revisions, and `"report_written": false`.
-
-To reproduce the sample without calling either data source, run `python run.py --demo`. This uses bundled synthetic observations and writes `output/demo.duckdb`, `output/demo-trends.md` and `output/demo-report/index.html`.
+Run `python run.py` for live data. It reads the official APIs without an API key and writes `output/economics.duckdb`, `output/trends.md` and `output/site/index.html`.
 
 ## Source data
 
@@ -34,35 +47,33 @@ CPI is retrieved from the [Statistics Canada Web Data Service](https://www.statc
 
 ### dbt analytics build
 
-The dbt project reads the validated ingestion database and materializes a monthly model in a separate DuckDB file. It builds and tests the model, reconciles the most recent 12 closed months against the existing report SQL, and then exports all modeled months for Power BI.
+The dbt project reads the validated ingestion database and materializes a monthly model in a separate DuckDB file.
 
-From the repository root on Windows:
+To build the analytics dataset from the bundled fixture, run these commands from the repository root on Windows.
 
 ~~~powershell
-python run.py
+python run.py --demo
 python -m venv output\analytics-venv
 .\output\analytics-venv\Scripts\python.exe -m pip install -r analytics/requirements.txt
-.\output\analytics-venv\Scripts\python.exe analytics\build.py
+.\output\analytics-venv\Scripts\python.exe analytics\build.py --source output/demo.duckdb --output output/analytics-demo --as-of 2025-06-04
 ~~~
 
-The CSV is written to `output/analytics/canada_economy_monthly.csv`. To reproduce the analytics build with the bundled synthetic data, run `python run.py --demo` and pass `--source output/demo.duckdb --output output/analytics-demo --as-of 2025-06-04` to `analytics/build.py`. The CI workflow checks this fixture build.
+The command runs three dbt models and four data tests, reconciles the monthly model against the report SQL for the latest 12 closed months, and writes `output/analytics-demo/canada_economy_monthly.csv`. [CI workflow](.github/workflows/checks.yml) · [dbt models](analytics/models/)
+
+For live analytics, run `python run.py`, then rerun `analytics\build.py` with the same Python interpreter and no arguments. The live CSV goes to `output/analytics/canada_economy_monthly.csv`.
 
 The refresh workflow validates the dbt model before staging updates. When Pages publishing is enabled, it publishes the CSV alongside the web report and compares both files with their live versions. [Power Query import definition](analytics/power_query.m) uses a configurable CSV location and explicit types for the dates and metrics.
 
 ### Power BI Desktop
 
-Open [Canadian Economy.pbip](powerbi/Canadian%20Economy.pbip) from Power BI Desktop. The report has three monthly trend charts and one shared date range slicer. For a local build, use **Transform data → Manage Parameters**, set `CsvLocation` to the full path of your generated CSV, and refresh. After the first analytics deployment, the parameter can point to the Pages CSV at `https://andrew-bro2022.github.io/canadian-economic-data-pipeline/canada_economy_monthly.csv`. Power BI's local model cache and per-user settings are excluded from Git.
-
-![Power BI Desktop showing monthly CPI, policy rate and USD/CAD](powerbi/preview.png)
-
-*Power BI Desktop preview from the local dbt export through November 2026.*
+Open the [Canadian Economy project](powerbi/Canadian%20Economy.pbip) in Power BI Desktop and refresh. `CsvLocation` defaults to the published CSV. For the synthetic demo, use **Transform data → Manage Parameters**, set `CsvLocation` to the full path of the local CSV and refresh. The report shows three trend charts with a shared date range slicer.
 
 ### Ingestion and publishing
 
 ~~~mermaid
 flowchart TB
     accTitle: Canadian Economic Data Pipeline
-    accDescr: Daily rates and monthly CPI enter a validated DuckDB transaction. Committed data becomes Markdown and HTML reports, with optional GitHub Pages deployment. Failed checks preserve the last successful report.
+    accDescr: Source checks gate the DuckDB transaction. The scheduled refresh deploys the report and analytics CSV after the dbt model passes testing and reconciliation. Failed checks preserve the last published report.
 
     subgraph sources["Official data sources"]
         boc("Bank of Canada · Valet<br/>Daily policy rate and USD/CAD")
@@ -84,10 +95,15 @@ flowchart TB
         export("Export changed report files<br/>Markdown · standalone HTML")
         snapshot("GitHub Actions<br/>Store changed snapshot")
         backup("GitHub Releases<br/>Back up revision history")
-        pages("GitHub Pages · when enabled<br/>Deploy changed HTML")
+        analytics("dbt monthly model<br/>Test, reconcile and export CSV")
+        pages("GitHub Pages · when enabled<br/>Deploy changed HTML and CSV")
+        dashboard("Power BI Desktop<br/>Read the published CSV")
 
         export --> snapshot
         export --> pages
+        analytics --> snapshot
+        analytics --> pages
+        pages --> dashboard
         snapshot -->|New revision history| backup
     end
 
@@ -95,6 +111,7 @@ flowchart TB
     statcan --> stage
     quality -. Fail .-> rollback("Roll back transaction<br/>Preserve the last successful report")
     commit --> export
+    commit --> analytics
 
     classDef source fill:#E8F1FC,stroke:#46739F,color:#123452,stroke-width:1.4px
     classDef process fill:#F0F4FA,stroke:#617A98,color:#19344E,stroke-width:1.4px
@@ -106,7 +123,7 @@ flowchart TB
     class stage,merge,model process
     class quality decision
     class commit committed
-    class export,snapshot,backup,pages delivery
+    class export,snapshot,backup,analytics,pages,dashboard delivery
     class rollback failure
     style sources fill:none,stroke:#46739F,stroke-width:1px
     style warehouse fill:none,stroke:#617A98,stroke-width:1px
@@ -122,21 +139,15 @@ flowchart TB
 
 ## Verification and automation
 
-The bundled acceptance tests cover an unchanged rerun, daily and CPI revisions, CPI release cutoffs, missing reference months, and recovery from quality failures. A synthetic revision from 1.3700 to 1.4000 changes the May USD/CAD monthly move from −1.44% to +0.72% and leaves an audit row in DuckDB.
+The [acceptance tests](tests/test_pipeline.py) reproduce the outcomes above, including the revised May exchange-rate move. They also cover CPI release cutoffs, missing reference months and daily revisions outside the normal overlap.
 
-~~~text
-Initial demo   inserted=22 revised=0  report_written=true
-Same input     inserted=0  revised=0  report_written=false
-Changed input  inserted=1  revised=1  report_written=true
-~~~
-
-After running the demo, run the suite with `.venv/bin/python -m unittest discover -s tests -v` on macOS or Linux, or `\.venv\Scripts\python.exe -m unittest discover -s tests -v` on Windows.
+After running the demo, run the suite with `.venv/bin/python -m unittest discover -s tests -v` on macOS or Linux, or `.\.venv\Scripts\python.exe -m unittest discover -s tests -v` on Windows.
 
 GitHub Actions runs the demo and acceptance tests on pushes and pull requests. The refresh workflow runs on weekdays at 22:35 UTC or on manual dispatch from the default branch. Monday runs recheck the full daily history. Successful refreshes save changed DuckDB and report files as 90-day Actions artifacts.
 
 The [versioned monthly report](reports/monthly.md) is committed by GitHub Actions when its table changes after a successful validation. It records closed calendar months, so ordinary intramonth observations and refresh timestamps do not trigger commits. The live report continues to show the latest validated observations.
 
-To publish the live report, set the repository’s Pages source to **GitHub Actions** and set the repository Actions variable `PUBLISH_REPORT` to `true`. The refresh deploys the HTML only after quality checks pass and when it differs from the live page. The database and generated files stay in workflow artifacts, with the HTML report also available through Pages.
+To publish from your own repository, set its Pages source to **GitHub Actions** and set the Actions variable `PUBLISH_REPORT` to `true`. The [refresh workflow](.github/workflows/refresh.yml) deploys the HTML and CSV after successful checks when either differs from the published version. The database and generated files remain available as workflow artifacts.
 
 ## Backup and recovery
 
