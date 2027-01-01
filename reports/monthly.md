@@ -2,6 +2,7 @@
 
 | Month | Policy rate (%) | Rate move (bp) | USD/CAD | FX move (%) | CPI index | CPI YoY (%) |
 | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12 | 2.75 | +25 | 1.4434 | +1.11 | — | — |
 | 2026-11 | 2.50 | +0 | 1.4275 | +2.26 | 169.3 | +2.36 |
 | 2026-10 | 2.50 | +25 | 1.3960 | -1.61 | 170.4 | +3.09 |
 | 2026-09 | 2.25 | +0 | 1.4188 | +2.32 | 170.0 | +3.09 |
@@ -13,6 +14,5 @@
 | 2026-03 | 2.25 | +0 | 1.3939 | +2.18 | 167.4 | +2.39 |
 | 2026-02 | 2.25 | +0 | 1.3642 | +0.59 | 165.9 | +1.78 |
 | 2026-01 | 2.25 | +0 | 1.3562 | -1.05 | 165.0 | +2.29 |
-| 2025-12 | 2.25 | +0 | 1.3706 | -1.95 | 165.0 | +2.36 |
 
 Closed calendar months. Rates and USD/CAD use month-end observations. CPI is Canada's all-items index and year-over-year change. Dashes mark unavailable values.
