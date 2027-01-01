@@ -141,6 +141,8 @@ def stage_cpi(db, as_of, fixtures):
         points = series["vectorDataPoint"]
     except (KeyError, ValueError, TypeError) as error:
         raise QualityError(f"{CPI_SERIES}: unexpected Statistics Canada response") from error
+    if not isinstance(points, list):
+        raise QualityError(f"{CPI_SERIES}: Statistics Canada vectorDataPoint must be an array")
 
     observations = {}
     for row in points:

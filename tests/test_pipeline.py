@@ -161,6 +161,33 @@ class PipelineAcceptanceTest(unittest.TestCase):
         with duckdb.connect(str(self.db), read_only=True) as db:
             self.assertEqual(db.execute("SELECT series_id FROM revisions").fetchall(), [("V41690973",)])
 
+    def test_malformed_cpi_observations_keep_previous_good_reports(self):
+        self.run_pipeline()
+        original_markdown = self.report.read_bytes()
+        original_html = self.html.read_bytes()
+        cpi_file = self.fixtures / "V41690973.json"
+        original_payload = cpi_file.read_text(encoding="utf-8")
+        payload = json.loads(original_payload)
+
+        rows = self.finance_rows()
+        rows[2]["FXUSDCAD"]["v"] = "1.4000"
+        self.set_finance_rows(rows)
+        for malformed in (None, {}, "not an array"):
+            with self.subTest(malformed=malformed):
+                payload[0]["object"]["vectorDataPoint"] = malformed
+                cpi_file.write_text(json.dumps(payload), encoding="utf-8")
+                with self.assertRaisesRegex(
+                    QualityError, "V41690973: Statistics Canada vectorDataPoint must be an array"
+                ):
+                    self.run_pipeline()
+                self.assertEqual(self.report.read_bytes(), original_markdown)
+                self.assertEqual(self.html.read_bytes(), original_html)
+                with duckdb.connect(str(self.db), read_only=True) as db:
+                    self.assertEqual(revision_history(db), [])
+
+        cpi_file.write_text(original_payload, encoding="utf-8")
+        self.assertEqual(self.run_pipeline()["revised"], 1)
+
     def test_failure_then_restore_checkpoint_and_resume_publication(self):
         initial = self.run_pipeline()
         rows = self.finance_rows()
